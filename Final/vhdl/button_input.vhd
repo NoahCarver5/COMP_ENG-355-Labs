@@ -17,77 +17,72 @@ end entity button_input;
 
 architecture rtl of button_input is
 
-    -- Double-flop synchronizer registers
-    signal key_s1, key_s2 : std_logic_vector(3 downto 0) := (others => '1');
-    signal last_key       : std_logic_vector(3 downto 0) := (others => '1');
+    constant MAX_HOLE : natural := mole_state_array_t'length - 1;
 
-    -- Single shared debounce/one-shot counter
-    signal key_cnt        : natural range 0 to DEBOUNCE_TICKS := 0;
+    type cnt_array_t is array (0 to 3) of natural range 0 to DEBOUNCE_TICKS - 1;
+    signal cnt       : cnt_array_t := (others => 0);
 
-    -- Current hole index (0–5)
-    signal hole_idx       : unsigned(2 downto 0) := (others => '0');
+    signal key_s1    : std_logic_vector(3 downto 0) := (others => '1');
+    signal key_s2    : std_logic_vector(3 downto 0) := (others => '1');
+    signal key_clean : std_logic_vector(3 downto 0) := (others => '1');
+    signal key_prev  : std_logic_vector(3 downto 0) := (others => '1');
+
+    signal hole_idx  : unsigned(2 downto 0) := (others => '0');
 
 begin
 
-    -- 2FF Synchronizers
     process(clk)
+        variable fall_edge : std_logic_vector(3 downto 0);
     begin
         if rising_edge(clk) then
             if rst = '1' then
-                key_s1 <= (others => '1');
-                key_s2 <= (others => '1');
-            else
-                key_s1 <= key;
-                key_s2 <= key_s1;
-            end if;
-        end if;
-    end process;
-
-    -- Vector-level debounce + one-shot action on DEBOUNCE_TICKS - 1
-    process(clk)
-    begin
-        if rising_edge(clk) then
-            if rst = '1' then
-                last_key    <= (others => '1');
-                key_cnt     <= 0;
+                key_s1      <= (others => '1');
+                key_s2      <= (others => '1');
+                key_clean   <= (others => '1');
+                key_prev    <= (others => '1');
+                cnt         <= (others => 0);
                 hole_idx    <= (others => '0');
                 hand.strike <= '0';
             else
-                last_key    <= key_s2;
-                hand.strike <= '0'; -- Default: 1-cycle pulse only when strike fires
+                -- 2-FF Synchronizer
+                key_s1 <= key;
+                key_s2 <= key_s1;
 
-                if (last_key = key_s2 and key_s2 /= "1111") then
-                    if (key_cnt = DEBOUNCE_TICKS - 1) then
-                        key_cnt <= key_cnt + 1;
-
-                        -- Ignore simultaneous left + right presses
-                        if (key_s2(3) = '0' and key_s2(2) = '0') then
-                            hole_idx <= hole_idx;
-                        elsif (key_s2(3) = '0') then       -- KEY3: left (wraps 0 -> 5)
-                            if (hole_idx = 0) then
-                                hole_idx <= to_unsigned(5, 3);
-                            else
-                                hole_idx <= hole_idx - 1;
-                            end if;
-                        elsif (key_s2(2) = '0') then       -- KEY2: right (wraps 5 -> 0)
-                            if (hole_idx = 5) then
-                                hole_idx <= to_unsigned(0, 3);
-                            else
-                                hole_idx <= hole_idx + 1;
-                            end if;
+                -- Independent per-button debounce
+                for i in 0 to 3 loop
+                    if key_s2(i) /= key_clean(i) then
+                        if cnt(i) = DEBOUNCE_TICKS - 1 then
+                            key_clean(i) <= key_s2(i);
+                            cnt(i)       <= 0;
+                        else
+                            cnt(i) <= cnt(i) + 1;
                         end if;
-
-                        -- KEY0: strike (fires even if held with another key, or put in elsif if exclusive)
-                        if (key_s2(0) = '0') then
-                            hand.strike <= '1';
-                        end if;
-
-                    elsif (key_cnt < DEBOUNCE_TICKS) then
-                        key_cnt <= key_cnt + 1;
+                    else
+                        cnt(i) <= 0;
                     end if;
-                else
-                    key_cnt <= 0;
+                end loop;
+
+                -- Falling-edge detect (active-low press: '1' -> '0')
+                key_prev  <= key_clean;
+                fall_edge := key_prev and (not key_clean);
+
+                -- Left (KEY3) / Right (KEY2) movement
+                if fall_edge(3) = '1' and fall_edge(2) = '0' then
+                    if hole_idx = 0 then
+                        hole_idx <= to_unsigned(MAX_HOLE, 3);
+                    else
+                        hole_idx <= hole_idx - 1;
+                    end if;
+                elsif fall_edge(2) = '1' and fall_edge(3) = '0' then
+                    if hole_idx = MAX_HOLE then
+                        hole_idx <= to_unsigned(0, 3);
+                    else
+                        hole_idx <= hole_idx + 1;
+                    end if;
                 end if;
+
+                -- Strike (KEY0): fires only on the clean falling edge of KEY0
+                hand.strike <= fall_edge(0);
             end if;
         end if;
     end process;
