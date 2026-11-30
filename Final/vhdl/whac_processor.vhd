@@ -5,8 +5,10 @@ use work.whac_pkg.all;
 
 entity whac_processor is
     generic (
-        CLK_FREQUENCY  : natural := 100_000_000;
-        DEBOUNCE_TICKS : natural := 2**20
+        CLK_FREQUENCY   : natural := 100_000_000;
+        TICK_LENGTH     : natural := 100_000_000 / 5; -- 20,000,000 clocks (0.2 s per mole tick)
+        DEBOUNCE_TICKS  : natural := 2**20;
+        SPRITE_MIF_FILE : string  := "../mem/sprites.mif"
     );
     port (
         clk         : in    std_logic; -- 100 MHz from VIDEO_PLL
@@ -76,7 +78,7 @@ begin
     u_game_logic : entity work.game_logic
         generic map (
             CLK_FREQUENCY => CLK_FREQUENCY,
-            TICK_LENGTH   => CLK_FREQUENCY / 5 -- 0.2 s per tick
+            TICK_LENGTH   => TICK_LENGTH
         )
         port map (
             clk              => clk,
@@ -116,11 +118,11 @@ begin
     end process coord_tracker;
 
     ----------------------------------------------------------------------
-    -- 4. Sprite ROM (M20K BRAM initialized from sprites.mif)
+    -- 4. Sprite ROM (M20K BRAM initialized from Final/mem/sprites.mif)
     ----------------------------------------------------------------------
     u_sprite_rom : entity work.sprite_rom
         generic map (
-            INIT_FILE => "sprites.mif"
+            INIT_FILE => SPRITE_MIF_FILE
         )
         port map (
             clk  => clk,
@@ -129,7 +131,7 @@ begin
         );
 
     ----------------------------------------------------------------------
-    -- 5. Per-Pixel Layer Compositor
+    -- 5. Per-Pixel Layer Compositor (No on-screen score/timer HUD)
     ----------------------------------------------------------------------
     u_renderer : entity work.renderer
         port map (
@@ -140,8 +142,6 @@ begin
             game_state  => game_state,
             mole_state  => mole_state,
             hand        => hand,
-            score       => score,
-            time_left   => time_left,
             sprite_addr => sprite_addr,
             sprite_data => sprite_data,
             pixel_rgb   => pixel_rgb,
@@ -173,20 +173,20 @@ begin
         );
 
     ----------------------------------------------------------------------
-    -- 7. Onboard 7-Segment Displays (Reusing Lab 5's digit_display)
+    -- 7. Onboard 7-Segment Displays (Score & Time Left on FPGA only)
     ----------------------------------------------------------------------
     -- Score on HEX1 (tens) & HEX0 (ones)
-    u_hex0 : entity work.digit_display
-        port map (clock => clk, reset => rst, din => std_logic_vector(score(0)), seg => hex0);
+    u_hex0 : entity work.hex_display
+        port map (digit => score(0), seg => hex0);
 
-    u_hex1 : entity work.digit_display
-        port map (clock => clk, reset => rst, din => std_logic_vector(score(1)), seg => hex1);
+    u_hex1 : entity work.hex_display
+        port map (digit => score(1), seg => hex1);
 
     -- Time Left on HEX3 (tens) & HEX2 (ones)
-    u_hex2 : entity work.digit_display
-        port map (clock => clk, reset => rst, din => std_logic_vector(time_left(0)), seg => hex2);
+    u_hex2 : entity work.hex_display
+        port map (digit => time_left(0), seg => hex2);
 
-    u_hex3 : entity work.digit_display
-        port map (clock => clk, reset => rst, din => std_logic_vector(time_left(1)), seg => hex3);
+    u_hex3 : entity work.hex_display
+        port map (digit => time_left(1), seg => hex3);
 
 end architecture rtl;

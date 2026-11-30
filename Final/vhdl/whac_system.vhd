@@ -24,39 +24,17 @@ entity whac_system is
 end entity whac_system;
 
 architecture rtl of whac_system is
-
-    component VIDEO_PLL is
-        port (
-            refclk   : in  std_logic := '0';
-            rst      : in  std_logic := '0';
-            outclk_0 : out std_logic; -- 20 MHz (unused unless D8M camera added)
-            outclk_1 : out std_logic; -- 100 MHz system clock
-            locked   : out std_logic
-        );
-    end component VIDEO_PLL;
-
-    signal clk_100    : std_logic;
-    signal pll_locked : std_logic;
-    signal sys_rst    : std_logic;
-
 begin
 
-    u_pll : component VIDEO_PLL
-        port map (
-            refclk   => clk_50,
-            rst      => not reset_n,
-            outclk_0 => open,
-            outclk_1 => clk_100,
-            locked   => pll_locked
-        );
-
-    -- Hold system in reset until button is released AND PLL has locked
-    sys_rst <= (not reset_n) or (not pll_locked);
-
     u_whac_processor : entity work.whac_processor
+        generic map (
+            CLK_FREQUENCY  => 50_000_000,
+            TICK_LENGTH    => 50_000_000 / 5,
+            DEBOUNCE_TICKS => 2**19
+        )
         port map (
-            clk         => clk_100,
-            rst         => sys_rst,
+            clk         => clk_50,
+            rst         => not reset_n,
             key         => keys_n,
             hex0        => hex0,
             hex1        => hex1,

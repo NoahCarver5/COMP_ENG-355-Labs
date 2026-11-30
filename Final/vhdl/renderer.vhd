@@ -12,8 +12,6 @@ entity renderer is
         game_state  : in  game_state_t;
         mole_state  : in  mole_state_array_t;   -- array(0 to 5)
         hand        : in  hand_t;
-        score       : in  bcd_pair_t;
-        time_left   : in  bcd_pair_t;
 
         -- Single-port interface to sprite_rom (13-bit addr for 8 x 32x32 sprites)
         sprite_addr : out std_logic_vector(12 downto 0);
@@ -37,10 +35,50 @@ architecture rtl of renderer is
     -- Palette (RGB888)
     constant COL_BG        : std_logic_vector(23 downto 0) := x"2E8B57";
     constant COL_HOLE      : std_logic_vector(23 downto 0) := x"1E120D";
-    constant COL_FLASH     : std_logic_vector(23 downto 0) := x"FFFF00";
     constant COL_BANNER_BG : std_logic_vector(23 downto 0) := x"141414";
-    constant COL_TEXT      : std_logic_vector(23 downto 0) := x"FFFFFF";
+    constant COL_IDLE_BDR  : std_logic_vector(23 downto 0) := x"FFD700";
     constant COL_OVER_TXT  : std_logic_vector(23 downto 0) := x"FF4444";
+    constant COL_TEXT      : std_logic_vector(23 downto 0) := x"FFFFFF";
+
+    -- 8x8 Letter Font ROM for "PRESS START" & "GAME OVER"
+    -- 0=G, 1=A, 2=M, 3=E, 4=O, 5=V, 6=R, 7=P, 8=S, 9=T
+    type char_rom_t is array (0 to 79) of std_logic_vector(7 downto 0);
+    constant CHAR_ROM : char_rom_t := (
+        -- 0: 'G'
+        "00111100","01100110","01100000","01101110","01100110","01100110","00111100","00000000",
+        -- 1: 'A'
+        "00011000","00111100","01100110","01100110","01111110","01100110","01100110","00000000",
+        -- 2: 'M'
+        "01100011","01110111","01111111","01101011","01100011","01100011","01100011","00000000",
+        -- 3: 'E'
+        "01111110","01100000","01100000","01111100","01100000","01100000","01111110","00000000",
+        -- 4: 'O'
+        "00111100","01100110","01100110","01100110","01100110","01100110","00111100","00000000",
+        -- 5: 'V'
+        "01100110","01100110","01100110","01100110","01100110","00111100","00011000","00000000",
+        -- 6: 'R'
+        "01111100","01100110","01100110","01111100","01111000","01101100","01100110","00000000",
+        -- 7: 'P'
+        "01111100","01100110","01100110","01111100","01100000","01100000","01100000","00000000",
+        -- 8: 'S'
+        "00111100","01100110","01100000","00111100","00000110","01100110","00111100","00000000",
+        -- 9: 'T'
+        "01111110","00011000","00011000","00011000","00011000","00011000","00011000","00000000"
+    );
+
+    -- Draws an 8x8 glyph scaled 3x (24x24 px) at top-left (ox, oy)
+    function hit_char(c_idx : integer; px, py, ox, oy : integer) return boolean is
+        variable dx, dy : integer;
+        variable row    : std_logic_vector(7 downto 0);
+    begin
+        if (px >= ox) and (px < ox + 24) and (py >= oy) and (py < oy + 24) then
+            dx  := (px - ox) / 3;
+            dy  := (py - oy) / 3;
+            row := CHAR_ROM(c_idx * 8 + dy);
+            return row(7 - dx) = '1';
+        end if;
+        return false;
+    end function;
 
     -- Pipeline registers to match sprite_rom's 1-cycle read latency
     signal base_color_d1  : std_logic_vector(23 downto 0) := COL_BG;
@@ -49,36 +87,6 @@ architecture rtl of renderer is
     signal sprite_hit_d1  : std_logic := '0';
     signal req_d1         : std_logic := '0';
     signal strike_flash   : std_logic := '0';
-
-    -- 8x8 Digit Font ROM (0..9)
-    type digit_rom_t is array (0 to 79) of std_logic_vector(7 downto 0);
-    constant DIGIT_ROM : digit_rom_t := (
-        "00111100","01100110","01101110","01110110","01100110","01100110","00111100","00000000", -- 0
-        "00011000","00111000","00011000","00011000","00011000","00011000","01111110","00000000", -- 1
-        "00111100","01100110","00000110","00011100","00110000","01100000","01111110","00000000", -- 2
-        "00111100","01100110","00000110","00011100","00000110","01100110","00111100","00000000", -- 3
-        "00001100","00011100","00111100","01101100","01111110","00001100","00001100","00000000", -- 4
-        "01111110","01100000","01111100","00000110","00000110","01100110","00111100","00000000", -- 5
-        "00111100","01100000","01111100","01100110","01100110","01100110","00111100","00000000", -- 6
-        "01111110","00000110","00001100","00011000","00110000","00110000","00110000","00000000", -- 7
-        "00111100","01100110","01100110","00111100","01100110","01100110","00111100","00000000", -- 8
-        "00111100","01100110","01100110","00111110","00000110","01100110","00111100","00000000"  -- 9
-    );
-
-    function hit_digit(d : unsigned(3 downto 0); px, py, ox, oy : integer) return boolean is
-        variable dx, dy, idx : integer;
-        variable row         : std_logic_vector(7 downto 0);
-    begin
-        if (px >= ox) and (px < ox + 24) and (py >= oy) and (py < oy + 24) then
-            idx := to_integer(d);
-            if idx > 9 then idx := 9; end if;
-            dx  := (px - ox) / 3;
-            dy  := (py - oy) / 3;
-            row := DIGIT_ROM(idx * 8 + dy);
-            return row(7 - dx) = '1';
-        end if;
-        return false;
-    end function;
 
     -- Combinational outputs feeding sprite_rom address and Stage 1 registers
     signal comb_sprite_hit : std_logic;
@@ -121,7 +129,7 @@ begin
         comb_sx         <= (others => '0');
         comb_sy         <= (others => '0');
 
-        for i in 0 to NUM_MOLES - 1 loop
+        for i in 0 to NUM_HOLES - 1 loop
             sx := px - (HOLE_CX(i) - SPRITE_HALF);
             sy := py - (HOLE_CY(i) - SPRITE_HALF);
 
@@ -162,7 +170,7 @@ begin
                    std_logic_vector(comb_sx);
 
     ----------------------------------------------------------------------
-    -- 3. Stage 1: Compute Background/Holes/Overlays in parallel with BRAM read
+    -- 3. Stage 1: Compute Background, Holes & State Banners
     ----------------------------------------------------------------------
     stage1_layers : process(clk)
         variable px, py : integer;
@@ -177,7 +185,7 @@ begin
 
             -- Layer 1 & 2: Green Field + Dark Circle Holes
             bg_col := COL_BG;
-            for i in 0 to NUM_MOLES - 1 loop
+            for i in 0 to NUM_HOLES - 1 loop
                 dx := px - HOLE_CX(i);
                 dy := py - HOLE_CY(i);
                 if (dx * dx + dy * dy) <= HOLE_R2 then
@@ -185,44 +193,49 @@ begin
                 end if;
             end loop;
 
-            -- Layer 5: HUD & Game State Overlays (evaluated in parallel)
+            -- Layer 3: Centered Start & Game Over Banners
             ov_on  := '0';
             ov_col := COL_BANNER_BG;
 
-            if (py >= 16) and (py < 56) then
-                if (px >= 24) and (px < 96) then
-                    ov_on := '1';
-                    if hit_digit(score(1), px, py, 32, 24) or
-                       hit_digit(score(0), px, py, 60, 24) then
-                        ov_col := COL_TEXT;
-                    end if;
-                elsif (px >= 544) and (px < 616) then
-                    ov_on := '1';
-                    if hit_digit(time_left(1), px, py, 552, 24) or
-                       hit_digit(time_left(0), px, py, 580, 24) then
-                        ov_col := COL_TEXT;
-                    end if;
-                end if;
-            end if;
-
             case game_state is
                 when IDLE =>
-                    if (px >= 170) and (px < 470) and (py >= 40) and (py < 88) then
+                    -- Banner box: x = 132..508 (376 px wide), y = 196..284 (88 px tall)
+                    if (px >= 132) and (px < 508) and (py >= 196) and (py < 284) then
                         ov_on := '1';
-                        if (px < 174) or (px >= 466) or (py < 44) or (py >= 84) then
-                            ov_col := COL_FLASH;
-                        elsif hit_digit(to_unsigned(0, 4), px, py, 308, 52) then
+                        -- 4 px gold border
+                        if (px < 136) or (px >= 504) or (py < 200) or (py >= 280) then
+                            ov_col := COL_IDLE_BDR;
+                        -- "PRESS" (x = 158..294) + space + "START" (x = 342..478)
+                        elsif hit_char(7, px, py, 158, 228) or -- P
+                              hit_char(6, px, py, 186, 228) or -- R
+                              hit_char(3, px, py, 214, 228) or -- E
+                              hit_char(8, px, py, 242, 228) or -- S
+                              hit_char(8, px, py, 270, 228) or -- S
+                              hit_char(8, px, py, 342, 228) or -- S
+                              hit_char(9, px, py, 370, 228) or -- T
+                              hit_char(1, px, py, 398, 228) or -- A
+                              hit_char(6, px, py, 426, 228) or -- R
+                              hit_char(9, px, py, 454, 228) then -- T
                             ov_col := COL_TEXT;
                         end if;
                     end if;
 
                 when GAME_OVER =>
-                    if (px >= 180) and (px < 460) and (py >= 36) and (py < 92) then
+                    -- Banner box: x = 160..480 (320 px wide), y = 196..284 (88 px tall)
+                    if (px >= 160) and (px < 480) and (py >= 196) and (py < 284) then
                         ov_on := '1';
-                        if (px < 184) or (px >= 456) or (py < 40) or (py >= 88) then
+                        -- 4 px red border
+                        if (px < 164) or (px >= 476) or (py < 200) or (py >= 280) then
                             ov_col := COL_OVER_TXT;
-                        elsif hit_digit(score(1), px, py, 292, 52) or
-                              hit_digit(score(0), px, py, 324, 52) then
+                        -- "GAME" (x = 186..298) + space + "OVER" (x = 342..454)
+                        elsif hit_char(0, px, py, 186, 228) or -- G
+                              hit_char(1, px, py, 214, 228) or -- A
+                              hit_char(2, px, py, 242, 228) or -- M
+                              hit_char(3, px, py, 270, 228) or -- E
+                              hit_char(4, px, py, 342, 228) or -- O
+                              hit_char(5, px, py, 370, 228) or -- V
+                              hit_char(3, px, py, 398, 228) or -- E
+                              hit_char(6, px, py, 426, 228) then -- R
                             ov_col := COL_TEXT;
                         end if;
                     end if;
