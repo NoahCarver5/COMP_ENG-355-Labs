@@ -1,7 +1,7 @@
 # CE355 Final Project — Augmented Reality Whac-a-Mole
 
 **Team 10:** You-wei (Terry) Lu, Noah Carver  
-**Platform:** DE25 Agilex 5 FPGA · 640×480 HDMI @ 60 Hz
+**Platform:** DE25 Agilex 5 FPGA · 640×480 HDMI @ 60 Hz · 50 MHz system clock (no PLL)
 
 ---
 
@@ -33,18 +33,18 @@ Week 3  Demo prep + report
 | Module | Source | Description |
 |--------|--------|-------------|
 | `button_input` | write | Sync + edge-detect KEY[3:0]; output hand interface (hole_idx, strike) |
-| `game_logic` | write | FSM (IDLE→PLAY→GAME_OVER), LFSR mole scheduler, BCD score/timer |
+| `game_logic` | write | FSM (IDLE→PLAY→GAME_OVER), LFSR mole scheduler, BCD score/timer; miss deducts 1 point; each hit adds 1 s (HIT_TIME_BONUS) |
 | `renderer` | write | Per-pixel layer compositor → RGB888 output; uses sprite_rom |
 | `sprite_rom` | write | M20K BRAM, 32×32 RGB888 sprites, transparent = 0xFF00FF, .mif init |
-| `hex_display` | write | BCD → 7-seg for HEX5–HEX0 (score + time) |
-| `input_select` | write | SW0 mux between button_cursor and color_tracker hand interfaces |
+| `hex_display` | write | BCD → 7-seg for HEX3–HEX0 (score on HEX1/HEX0, time on HEX3/HEX2) |
+| `whac_processor` | write | Integration wrapper: instantiates button_input, game_logic, renderer, sprite_rom, hdmi, hex_display; exposes clean top-level ports |
+| `input_select` | write *(stretch)* | SW0 mux between button_cursor and color_tracker hand interfaces |
 | `color_tracker` | write *(stretch)* | YCbCr centroid on D8M feed; taps video_store bus |
 | `video_store` | reuse Lab 5 | Frame buffer BRAM (~300 M20K), clock-domain crossing |
 | `d8m` | reuse Lab 5 | Bayer→RGB888 at 25 MHz camera clock |
 | `hdmi` | reuse Lab 5 | 640×480 timing + HDMI serializer |
 | `pixel_pkg` / `bram` | reuse Lab 5 | Shared pixel types and BRAM primitive |
 | `whac_pkg` | write | Shared types: `game_state_t`, hole layout (HOLE_CX/CY/R), constants |
-| PLL IP | Quartus IP | 50 MHz → 100 MHz system clock, 20 MHz camera clock |
 
 ---
 
@@ -65,10 +65,10 @@ Each module has a VHDL testbench cross-checked against a Python reference model.
 | Testbench | Checks |
 |-----------|--------|
 | `button_input_tb` | Left/right wrap, single smash pulse per press |
-| `game_logic_tb` | Hits/misses, mole timeout, timer BCD, FSM transitions |
+| `game_logic_tb` | Hits/misses (including miss penalty), mole timeout, timer BCD, FSM transitions |
 | `renderer_tb` | BMP output pixel-exact vs Python render |
-| `color_tracker_tb` | Centroid within ±2 px of Python; no-glove false negatives |
-| `whac_system_tb` | Full game, fixed LFSR seed, frame-by-frame vs Python model |
+| `whac_system_visual_tb` | Full game visual sim; fixed LFSR seed, frame-by-frame output |
+| `color_tracker_tb` | Centroid within ±2 px of Python; no-glove false negatives *(stretch)* |
 
 ---
 
